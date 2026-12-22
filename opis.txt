@@ -1,0 +1,85 @@
+VELURA - obrada porudzbina pomocu Apache Kafke
+Domaci zadatak 2
+
+1. PROBLEM I DOGADJAJI
+Online prodavnica odece. Kupac napravi porudzbinu, sistem proveri zalihe,
+potvrdi je ili otkaze, obavesti kupca i sacuva podatke za statistiku.
+
+Tipovi dogadjaja:
+- ORDER_CREATED   - napravljena porudzbina
+- ORDER_CONFIRMED - porudzbina potvrdjena
+- ORDER_CANCELLED - porudzbina otkazana (nema dovoljno na zalihama)
+
+Struktura dogadjaja (JSON): event_id, event_type, timestamp, order_id, payload.
+Payload sadrzi kupca, iznos i stavke (proizvod, boja, velicina, kolicina, cena).
+
+2. KAFKA OKRUZENJE
+Kafka se pokrece lokalno preko Dockera (KRaft rezim, bez ZooKeepera), uz Kafka UI.
+Topici:
+- orders (3 particije)       - glavni topic, nove porudzbine
+- order-status (3 particije) - potvrdjene i otkazane porudzbine
+- orders-dlq (1 particija)   - neispravne poruke
+Tri particije omogucavaju da do tri instance servisa rade paralelno. DLQ ima
+jednu jer tu stize malo poruka.
+
+3. ARHITEKTURA I SERVISI
+order_service -> orders -> inventory_service -> order-status
+database_service -> SQLite -> dashboard
+
+- order_service.py        producer (REST API)
+- inventory_service.py    producer-consumer (provera zaliha)
+- database_service.py     consumer (upis u bazu)
+- notification_service.py consumer (obavestenja kupcu, ispis u terminal)
+- generate_orders.py      simulacija ispravnih, neispravnih i dupliranih poruka
+
+Kljuc poruke je order_id, pa svi dogadjaji iste porudzbine idu u istu particiju.
+Loguju se slanje poruka, dodela particija i status obrade.
+
+4. PROVERA PORUKA I DLQ
+Proveravaju se JSON, obavezna polja i tipovi podataka (events.py). Neispravna
+poruka se salje u orders-dlq sa razlogom greske, topicom, particijom, offsetom
+i originalnim sadrzajem. Consumer zatim nastavlja sa radom.
+
+5. BAZA PODATAKA
+SQLite (velura.db), dve tabele:
+- events - svi dogadjaji sa originalnim JSON-om
+- orders - trenutno stanje porudzbine
+Idempotentnost: event_id je primarni kljuc (INSERT OR IGNORE), pa se isti
+dogadjaj ne upisuje dva puta.
+Dashboard (Streamlit) prikazuje broj porudzbina, prihod i prodaju po proizvodima.
+
+6. POKRETANJE (Windows)
+docker compose up -d
+.\scripts\create_topics.ps1   (ili rucno docker exec komande iz te skripte)
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+
+Svaka komanda u posebnom terminalu (sa aktiviranim .venv):
+fastapi dev order_service.py
+python inventory_service.py
+python database_service.py
+python notification_service.py
+streamlit run dashboard.py
+python generate_orders.py 30
+
+Dashboard: http://localhost:8501    Kafka UI: http://localhost:8080
+
+7. UPOTREBA GENERATIVNE VESTACKE INTELIGENCIJE
+Alat: Claude (Anthropic), model Claude Sonnet 5.6, 22.12.2026.
+Alat je, na osnovu teksta zadatka, naseg projekta prodavnice odece i koda sa
+casa, generisao kod, konfiguraciju i ovaj opis, i pomogao pri pokretanju i
+objasnjavanju koda.
+
+Moj doprinos i provera (22.12.2026):
+- pokrenula sam Kafku i Kafka UI preko Dockera i napravila topice orders,
+  order-status i orders-dlq, pa proverila broj particija
+- napravila sam Python okruzenje, instalirala biblioteke i .env fajl
+- pokrenula sam servise i simulaciju sa 30 porudzbina
+- na dashboardu sam proverila rezultat: 25 porudzbina, 17 potvrdjenih,
+  8 otkazanih, prihod 180.000 RSD
+- u Kafka UI sam proverila broj poruka: orders 32, order-status 27, orders-dlq 5,
+  i pregledala razloge gresaka u DLQ-u
+- prosla sam kroz kod uz objasnjenja alata
+Kod koji je alat generisao nisam menjala.

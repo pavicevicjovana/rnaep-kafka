@@ -1,0 +1,4 @@
+confluent-kafka
+fastapi[standard]
+python-dotenv
+streamlit
